@@ -1,111 +1,52 @@
-# Run SmartDoc on Target Machine (Completely Offline)
+# SmartDocAI
 
-This guide explains how to set up and run the **SmartDoc AI Q&A Assistant** on a target machine with no internet access, using Docker.
+> `Local PDF question answering with Ollama embeddings, Chroma retrieval and reranking.`
 
----
+### 🏗️ System Architecture
 
-## What is SmartDoc?
-
-SmartDoc is an offline, PDF-based Q&A system that uses local large language models (LLMs) like `llama3`, `phi3`, etc., and local embeddings. All processing is done on your machine—no internet, no external APIs.
-
----
-
-## Prerequisites
-
-- Docker Desktop must be installed and running.  
-  Download: https://www.docker.com/products/docker-desktop
-
-- This entire project directory must be copied from a source machine, including:
-  - `.ollama` directory containing models
-  - `local_models/` with reranker
-  - `demo-rag-chroma/` (optional; will be auto-generated)
-
----
-
-## Folder Structure
-
-Ensure the folder structure looks like this:
-
-```
-SmartDoc/
-├── app.py
-├── requirements.txt
-├── Dockerfile
-├── docker-compose.yml
-│
-├── .ollama/                         # Contains pre-downloaded LLMs
-│   └── models/
-│       ├── blobs/
-│       └── manifests/
-│
-├── demo-rag-chroma/                # Vector store (auto-generated if missing)
-│
-├── local_models/
-│   └── ms-marco-MiniLM-L-6-v2/
-│       ├── config.json
-│       ├── pytorch_model.bin
-│       ├── special_tokens_map.json
-│       ├── tokenizer_config.json
-│       └── vocab.txt
+```mermaid
+%%{init: {'theme': 'dark'}}%%
+flowchart TD
+    N0["PDF upload"]
+    N1["Text extraction and chunking"]
+    N2["Local embedding request"]
+    N3["Chroma retrieval"]
+    N4["Cross encoder reranking"]
+    N5["Local Ollama generation"]
+    N6["Streamlit document answer"]
+    N0 --> N1
+    N1 --> N2
+    N2 --> N3
+    N3 --> N4
+    N4 --> N5
+    N5 --> N6
 ```
 
-Do not rename or delete `.ollama` or `local_models`.
+### 🛠️ Production Stack
 
----
+Python · Streamlit · LangChain · ChromaDB · Ollama · sentence-transformers · PyMuPDF · Docker Compose
 
-## How to Run
+### ⚡ Key Engineering Capabilities
 
-### Step 1: Build the Docker Image
+- Document chunks are retrieved from a local vector store.
+- A local cross-encoder reranks candidate evidence.
+- The application is packaged with an Ollama service for local inference.
 
-Open a terminal inside the `SmartDoc` directory and run:
+### 🚀 Deployment and Local Setup
+
+Run from the repository root after cloning:
 
 ```bash
+git clone https://github.com/ryash14/SmartDocAI.git
+cd SmartDocAI
 docker compose build
-```
-
-### Step 2: Start the Application
-
-```bash
 docker compose up
 ```
 
-Wait until you see a message similar to:
+Open http://localhost:8501 after staging Ollama models and `local_models/ms-marco-MiniLM-L-6-v2`. The application currently hard-codes `localhost:11434` for embedding calls, while Compose places Ollama in another container. Correct that endpoint to the service hostname before expecting Compose retrieval to work; setting `OLLAMA_HOST` alone does not replace a hard-coded URL. Runtime can be offline only after dependencies and all weights are staged. This is a deployment prototype, not a verified air-gap package.
 
-```
-smartdoc-1  |   URL: http://0.0.0.0:8501
-```
+### Source Map
 
----
-
-## Access the Application
-
-Open your browser and go to:
-
-```
-http://localhost:8501
-```
-
----
-
-## Usage
-
-1. Upload a PDF document using the interface
-2. Choose an LLM from the dropdown menu (e.g., LLaMA3, Phi3, etc.)
-3. Type in your question related to the document
-4. Receive a contextual and accurate response
-
----
-
-## Offline Functionality
-
-- All models are run locally via Ollama
-- Embeddings are generated with local embedding models
-- No API keys or internet connection are required
-- Once set up, it works fully offline
-
----
-
-## Notes
-
-- The first launch may take a few moments as services initialize
-- If anything breaks, try restarting Docker or running `docker compose down` then `docker compose up` again
+- [app.py](app.py)
+- [docker-compose.yml](docker-compose.yml)
+- [Dockerfile](Dockerfile)
