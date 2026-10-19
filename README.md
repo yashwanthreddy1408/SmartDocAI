@@ -7,19 +7,15 @@
 ```mermaid
 %%{init: {'theme': 'dark'}}%%
 flowchart TD
-    N0["PDF upload"]
-    N1["Text extraction and chunking"]
-    N2["Local embedding request"]
-    N3["Chroma retrieval"]
-    N4["Cross encoder reranking"]
-    N5["Local Ollama generation"]
-    N6["Streamlit document answer"]
-    N0 --> N1
-    N1 --> N2
-    N2 --> N3
-    N3 --> N4
-    N4 --> N5
-    N5 --> N6
+    PDF["PDF upload"] --> EX["PyMuPDF extraction"] --> CH["LangChain text chunks"]
+    CH --> EMB["Ollama nomic embedding request"] --> DB["Chroma index"]
+    Q["Streamlit question"] --> QE["Query embedding"] --> RET["Candidate retrieval"]
+    DB --> RET
+    RET --> RANK["Local cross-encoder reranking"]
+    RANK --> CTX["Evidence context"] --> GEN["Local Ollama llama3.2 generation"]
+    GEN --> UI["Streamlit answer"]
+    HOST["Deployment prerequisite: correct Ollama hostname"] -.-> EMB
+    HOST -.-> QE
 ```
 
 ### 🛠️ Production Stack
