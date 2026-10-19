@@ -4,7 +4,23 @@ SmartDocAI is a local PDF question-answering prototype using Ollama, Chroma and 
 
 The project demonstrates the full retrieval path on a personal machine: extract a PDF, embed chunks, retrieve candidates, rerank evidence and stream a locally generated answer. Its value is an inspectable local integration rather than a claimed production deployment.
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Development](#development) · [Contributing](CONTRIBUTING.md)
+[Preview](#application-preview) · [Quick start](#quick-start) · [Architecture](#architecture-and-request-flow) · [Development](#development) · [Contributing](CONTRIBUTING.md)
+
+## Application preview
+
+![SmartDocAI document question answering](docs/screenshots/document-question-answering.png)
+
+Archived Q&A view from the project portfolio. The displayed model output is illustrative and does not establish retrieval accuracy or performance.
+
+[Screenshot notes](docs/screenshots/README.md)
+
+## Capabilities
+
+| Workflow | Result |
+|---|---|
+| Ingest a PDF | Extract and split text, then replace the active local collection. |
+| Select evidence | Retrieve candidate chunks and rerank the passages locally. |
+| Generate an answer | Stream an Ollama response from the selected document context. |
 
 ## Quick start
 
@@ -32,14 +48,14 @@ Verify the components independently before asking a document question:
 
 The collection is replaced when a new document is uploaded, and only the first 50 chunks are indexed. A long-document demonstration must account for that cap rather than assuming that every page was searched.
 
-## How it works
+## Architecture and request flow
 
 1. Upload a PDF. PyMuPDF extracts pages and the text splitter creates overlapping chunks.
 2. The application replaces the active Chroma collection with up to the first 50 chunks.
 3. A question retrieves up to 10 candidates; the cross-encoder selects three passages.
 4. The chosen evidence is sent to `llama3.2:3b` through Ollama and streamed to Streamlit.
 
-### Component boundaries
+### Component model
 
 ```mermaid
 flowchart TB
@@ -53,7 +69,7 @@ flowchart TB
     LLM --> UI["Streamlit answer stream"]
 ```
 
-### Design decisions
+### Engineering decisions
 
 The custom embedding function calls `nomic-embed-text:latest`; the reranker loads a local `ms-marco-MiniLM-L-6-v2` directory. Document upload replaces the existing collection, so this is a single active-document workflow rather than an isolated multiuser document store.
 
