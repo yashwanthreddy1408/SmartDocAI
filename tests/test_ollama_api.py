@@ -16,7 +16,6 @@ def test_malformed_model_response_is_not_presented_as_an_answer(monkeypatch) -> 
         "llama3.2:3b",
         "What is the interval?",
         [{"filename": "manual.pdf", "page": 1, "text": "Inspect every 200 hours."}],
-        [],
     )
 
     assert "did not provide a verifiable cited answer" in answer

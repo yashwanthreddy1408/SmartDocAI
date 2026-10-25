@@ -78,7 +78,7 @@ def run(retrieval_only: bool, model: str | None) -> dict[str, object]:
             }
             if not retrieval_only and model:
                 sources = results[:4]
-                answer = chat(model, case["question"], sources, [])
+                answer = chat(model, case["question"], sources)
                 citation_ok = any(f"[{index}]" in answer and gold(item) for index, item in enumerate(sources, 1))
                 answer_ok = case["reference_answer"].lower() in answer.lower() if case["reference_answer"] else None
                 if case["document"] is not None:

@@ -1,0 +1,3 @@
+# Generated bundles include upstream template-literal whitespace.
+web/*.bundle.js whitespace=-blank-at-eol
+web/*.bundle.js.LEGAL.txt whitespace=-blank-at-eol

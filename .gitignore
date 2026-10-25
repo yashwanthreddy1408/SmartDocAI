@@ -6,3 +6,4 @@ __pycache__/
 data/
 .ollama/
 ollama_data/
+node_modules/

@@ -5,7 +5,6 @@ const questionEl = document.getElementById('question');
 const sendButton = document.getElementById('send-button');
 const modelEl = document.getElementById('model-select');
 const sidebarEl = document.getElementById('sidebar');
-let history = [];
 let documents = [];
 
 function showError(error) {
@@ -21,7 +20,7 @@ async function api(url, options = {}) {
   return payload;
 }
 
-function addMessage(role, text, sources = [], error = false, timing = null) {
+function addMessage(role, text, sources = [], error = false, timing = null, visualRequired = false) {
   document.getElementById('empty-state').hidden = true;
   const article = document.createElement('article');
   article.className = `message ${role}${error ? ' error' : ''}`;
@@ -30,7 +29,11 @@ function addMessage(role, text, sources = [], error = false, timing = null) {
   label.textContent = role === 'user' ? 'You' : 'SmartDocAI';
   const content = document.createElement('div');
   content.className = 'message-content';
-  content.textContent = text;
+  if (role === 'assistant' && !error && window.renderRichContent) {
+    window.renderRichContent(content, text);
+  } else {
+    content.textContent = text;
+  }
   article.append(label, content);
   if (timing !== null) {
     const meta = document.createElement('div');
@@ -41,6 +44,7 @@ function addMessage(role, text, sources = [], error = false, timing = null) {
   if (sources.length) {
     const details = document.createElement('details');
     details.className = 'sources';
+    details.open = visualRequired;
     const summary = document.createElement('summary');
     summary.textContent = `Inspect ${sources.length} source passage${sources.length === 1 ? '' : 's'}`;
     const list = document.createElement('div');
@@ -55,7 +59,17 @@ function addMessage(role, text, sources = [], error = false, timing = null) {
       heading.textContent = `[${index + 1}] ${source.filename} · page ${source.page}`;
       const body = document.createElement('p');
       body.textContent = source.text;
-      item.append(heading, body);
+      const preview = document.createElement('details');
+      preview.className = 'page-preview';
+      preview.open = visualRequired && index === 0;
+      const previewLabel = document.createElement('summary');
+      previewLabel.textContent = 'View original page';
+      const image = document.createElement('img');
+      image.src = `/api/documents/${encodeURIComponent(source.doc_id)}/pages/${source.page}.png`;
+      image.alt = `Original page ${source.page} of ${source.filename}`;
+      image.loading = 'lazy';
+      preview.append(previewLabel, image);
+      item.append(heading, body, preview);
       list.append(item);
     });
     details.append(summary, list);
@@ -127,7 +141,7 @@ async function refreshStatus() {
       const option = new Option(model, model);
       modelEl.append(option);
     });
-    const preferred = status.models.find(model => model.startsWith('llama3.2:'));
+    const preferred = status.models.find(model => model.startsWith('qwen2.5:'));
     modelEl.value = status.models.includes(currentModel) ? currentModel : (preferred || status.models[0]);
   } else {
     modelEl.append(new Option('No local models', ''));
@@ -167,7 +181,6 @@ document.getElementById('chat-form').addEventListener('submit', async event => {
     showError(new Error('Select at least one indexed document.'));
     return;
   }
-  const priorHistory = history.slice(-6);
   addMessage('user', question);
   questionEl.value = '';
   sendButton.disabled = true;
@@ -176,11 +189,10 @@ document.getElementById('chat-form').addEventListener('submit', async event => {
   try {
     const result = await api('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, model: modelEl.value, document_ids: selectedDocumentIds(), history: priorHistory }),
+      body: JSON.stringify({ question, model: modelEl.value, document_ids: selectedDocumentIds() }),
     });
     pending.parentElement.remove();
-    addMessage('assistant', result.answer, result.sources, false, result);
-    history.push({ role: 'user', content: question }, { role: 'assistant', content: result.answer });
+    addMessage('assistant', result.answer, result.sources, false, result, result.visual_required);
   } catch (error) {
     pending.parentElement.remove();
     showError(error);
@@ -192,7 +204,6 @@ document.getElementById('chat-form').addEventListener('submit', async event => {
 });
 
 document.getElementById('new-chat').addEventListener('click', () => {
-  history = [];
   messagesEl.replaceChildren();
   document.getElementById('empty-state').hidden = false;
   questionEl.focus();

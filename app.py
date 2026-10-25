@@ -4,11 +4,11 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
-from typing import Literal
 
 import httpx
+import pymupdf
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,16 +27,10 @@ def store() -> DocumentStore:
     return DocumentStore()
 
 
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=2000)
-
-
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     model: str
     document_ids: list[str] = Field(default_factory=list)
-    history: list[ChatMessage] = Field(default_factory=list, max_length=6)
 
 
 @app.get("/")
@@ -71,6 +65,13 @@ def all_ollama_models() -> list[str]:
     response = httpx.get(f"{ollama_api.OLLAMA_HOST}/api/tags", timeout=10, trust_env=False)
     response.raise_for_status()
     return [item["name"] for item in response.json().get("models", [])]
+
+
+def formula_needs_original(question: str, evidence: list[dict[str, object]]) -> bool:
+    """Avoid reconstructing equations when extraction flattened their layout."""
+    if not re.search(r"\b(formula|equation|expression)\b", question, re.IGNORECASE):
+        return False
+    return bool(evidence and any(symbol in str(evidence[0]["text"]) for symbol in ("∑", "∫", "√")))
 
 
 @app.post("/api/documents")
@@ -108,6 +109,25 @@ def original_pdf(document_id: str) -> FileResponse:
     return FileResponse(path, media_type="application/pdf", filename=path.name, content_disposition_type="inline")
 
 
+@app.get("/api/documents/{document_id}/pages/{page_number}.png")
+def original_page(document_id: str, page_number: int) -> Response:
+    """Show the PDF page as drawn, preserving visual layout and notation."""
+    if not re.fullmatch(r"[0-9a-f]{20}", document_id):
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document_id not in {item["id"] for item in store().documents()}:
+        raise HTTPException(status_code=404, detail="Document not found")
+    path = store().upload_dir / f"{document_id}.pdf"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Original PDF not available")
+    with pymupdf.open(path) as pdf:
+        if page_number < 1 or page_number > len(pdf):
+            raise HTTPException(status_code=404, detail="Page not found")
+        page = pdf[page_number - 1]
+        scale = min(1.5, (4_000_000 / max(1, page.rect.width * page.rect.height)) ** 0.5)
+        image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+        return Response(image.tobytes("png"), media_type="image/png")
+
+
 @app.post("/api/chat")
 def ask(request: ChatRequest) -> dict[str, object]:
     started = perf_counter()
@@ -139,9 +159,21 @@ def ask(request: ChatRequest) -> dict[str, object]:
             "total_ms": round((perf_counter() - started) * 1000, 1),
         }
 
-    history = [message.model_dump() for message in request.history]
+    if formula_needs_original(request.question, evidence):
+        evidence = evidence[:1]
+        return {
+            "answer": (
+                "The cited PDF page contains an equation. Its text layer has lost mathematical layout, "
+                "so use the original page preview below for the exact notation rather than a reconstructed formula [1]."
+            ),
+            "sources": evidence,
+            "visual_required": True,
+            "retrieval_ms": round((retrieved_at - started) * 1000, 1),
+            "total_ms": round((perf_counter() - started) * 1000, 1),
+        }
+
     try:
-        generated = ollama_api.chat(request.model, request.question, evidence, history, overview)
+        generated = ollama_api.chat(request.model, request.question, evidence, overview)
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail=f"Local generation model unavailable: {exc}") from exc
     references = {int(value) for value in re.findall(r"\[(\d+)\]", generated)}
@@ -155,6 +187,7 @@ def ask(request: ChatRequest) -> dict[str, object]:
     return {
         "answer": answer,
         "sources": evidence,
+        "visual_required": False,
         "retrieval_ms": round((retrieved_at - started) * 1000, 1),
         "total_ms": round((perf_counter() - started) * 1000, 1),
     }

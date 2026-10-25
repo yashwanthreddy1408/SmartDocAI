@@ -37,3 +37,21 @@ def test_uncited_model_answer_is_rejected(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert "did not provide a verifiable cited answer" in response.json()["answer"]
+
+
+def test_flattened_formula_uses_original_page(monkeypatch) -> None:
+    class FormulaStore(FakeStore):
+        def search(self, _question: str, _doc_ids: list[str] | None, limit: int) -> list[dict[str, object]]:
+            return [{"id": "equation", "doc_id": "one", "filename": "manual.pdf", "page": 2,
+                     "text": "Gi* = j=1 n ∑ w_ij x_j / S"}]
+
+    monkeypatch.setattr(api, "store", lambda: FormulaStore())
+    monkeypatch.setattr(api.ollama_api, "installed_models", lambda: ["llama3.2:3b"])
+
+    with TestClient(api.app) as client:
+        response = client.post("/api/chat", json={"question": "What is the Gi* formula?", "model": "llama3.2:3b"})
+
+    assert response.status_code == 200
+    assert response.json()["visual_required"] is True
+    assert "original page preview" in response.json()["answer"]
+    assert len(response.json()["sources"]) == 1

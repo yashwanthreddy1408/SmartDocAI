@@ -71,7 +71,19 @@ select { max-width: 190px; height: 35px; padding: 0 9px; border: 1px solid #cbd1
 .messages { width: min(100%, 790px); margin: 0 auto; }
 .message { margin: 0 0 29px; }
 .message-label { margin-bottom: 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
-.message-content { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
+.message-content { overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
+.message-content p { margin: 0 0 12px; }
+.message-content p:last-child { margin-bottom: 0; }
+.message-content ul, .message-content ol { margin: 8px 0 14px; padding-left: 23px; }
+.message-content li { margin: 4px 0; }
+.message-content pre { max-width: 100%; overflow-x: auto; padding: 14px; background: #edf0f2; border-radius: 6px; font-size: 13px; line-height: 1.5; }
+.message-content :not(pre) > code { padding: 2px 4px; background: #edf0f2; border-radius: 3px; font-size: .9em; }
+.message-content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+.message-content th, .message-content td { padding: 8px 11px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.message-content th { font-weight: 650; }
+.message-content .katex-display { max-width: 100%; overflow-x: auto; padding: 8px 0; }
+.diagram { max-width: 100%; overflow-x: auto; padding: 12px; background: white; }
+.diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .message.user { margin-left: 12%; padding: 15px 18px; border-radius: 8px; background: #ebeff2; }
 .message.assistant { padding: 2px 0 16px; border-bottom: 1px solid var(--rule); }
 .message.error .message-content { color: var(--danger); }
@@ -83,6 +95,9 @@ select { max-width: 190px; height: 35px; padding: 0 9px; border: 1px solid #cbd1
 .source a { color: var(--blue); font-size: 13px; font-weight: 600; text-decoration: none; }
 .source a:hover { text-decoration: underline; }
 .source p { margin: 6px 0 0; color: #49545d; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+.page-preview { margin-top: 12px; }
+.page-preview summary { color: var(--blue); font-size: 13px; cursor: pointer; }
+.page-preview img { display: block; width: min(100%, 710px); height: auto; margin-top: 10px; border: 1px solid var(--rule); background: white; }
 .composer-wrap { padding: 10px clamp(20px, 4vw, 62px) 19px; }
 .composer { display: flex; align-items: flex-end; gap: 12px; width: min(100%, 790px); margin: 0 auto; padding: 10px; border: 1px solid #cbd1d6; border-radius: 9px; background: white; }
 .composer:focus-within { border-color: #8c9aaa; }
