@@ -1,0 +1,12 @@
+[
+  {"document": "actuator_manual.pdf", "page": 1, "question": "How often is the actuator inspected?", "reference_answer": "200 flight hours"},
+  {"document": "actuator_manual.pdf", "page": 2, "question": "Which grease is approved for the actuator hinge?", "reference_answer": "AG-7"},
+  {"document": "actuator_manual.pdf", "page": 3, "question": "What voltage supply must be isolated before actuator electrical testing?", "reference_answer": "28-volt"},
+  {"document": "sensor_manual.pdf", "page": 1, "question": "How long should the pressure sensor warm before calibration?", "reference_answer": "15 minutes"},
+  {"document": "sensor_manual.pdf", "page": 2, "question": "Which pressure reference points are used for calibration?", "reference_answer": "0 psi and 300 psi"},
+  {"document": "sensor_manual.pdf", "page": 3, "question": "What should be inspected after an out-of-range sensor reading?", "reference_answer": "connector pins"},
+  {"document": "actuator_manual.pdf", "page": 3, "question": "Before probing the actuator circuit, what safety step is required?", "reference_answer": "28-volt"},
+  {"document": "actuator_manual.pdf", "page": 2, "question": "Where should lubricant be applied after cleaning?", "reference_answer": "hinge bearing"},
+  {"document": null, "page": null, "question": "What is the hydraulic pump serial number?", "reference_answer": null},
+  {"document": null, "page": null, "question": "What torque value is specified for the actuator bolts?", "reference_answer": null}
+]

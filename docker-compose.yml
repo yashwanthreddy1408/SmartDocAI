@@ -1,20 +1,22 @@
-version: '3.9'
-
 services:
   ollama:
     image: ollama/ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
-      - ./ollama_data:/root/.ollama  # mount offline models here
+      - ollama_models:/root/.ollama
 
   smartdoc:
     build: .
     depends_on:
       - ollama
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - ./local_models:/app/local_models
+      - ./data:/app/data
     environment:
       - OLLAMA_HOST=http://ollama:11434
+      - SMARTDOC_DATA_DIR=/app/data
+
+volumes:
+  ollama_models:

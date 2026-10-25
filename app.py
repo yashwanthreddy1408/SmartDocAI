@@ -1,274 +1,160 @@
-import os
-import tempfile
-import requests
-import chromadb
-import ollama
-import sys
-import streamlit as st
-from chromadb.utils.embedding_functions import EmbeddingFunction
-from langchain_community.document_loaders import PyMuPDFLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sentence_transformers import CrossEncoder
-from streamlit_extras.add_vertical_space import add_vertical_space
-sys.modules["torch.classes"] = None
-os.environ["STREAMLIT_SERVER_RUN_ON_SAVE"] = "false"
-# ----- Custom Embedding Function -----
-class CustomOllamaEmbeddingFunction(EmbeddingFunction):
-    def __init__(self, url, model_name):
-        self.url = url
-        self.model_name = model_name
+"""Local FastAPI application for document search and cited answers."""
 
-    def __call__(self, texts):
-        embeddings = []
-        for text in texts:
-            try:
-                response = requests.post(
-                    self.url,
-                    json={"model": self.model_name, "prompt": text},
-                    timeout=10
-                )
-                response.raise_for_status()
-                embeddings.append(response.json()["embedding"])
-            except Exception as e:
-                print(f"Embedding error: {e}")
-                embeddings.append([0.0] * 768)
-        return embeddings
+import re
+from functools import lru_cache
+from pathlib import Path
+from time import perf_counter
+from typing import Literal
 
-# ----- System Prompt -----
-system_prompt = """
-You are an AI assistant tasked with providing detailed answers based solely on the given context. 
-Your goal is to analyze the information provided and formulate a comprehensive, well-structured response to the question.
+import httpx
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-Context will be passed as "Context:"
-User question will be passed as "Question:"
+from smartdocai import ollama_api
+from smartdocai.retrieval import DocumentStore, is_overview_question
 
-Format:
-- Use clear, concise language.
-- Organize into paragraphs or bullet points.
-- If the context doesn't have enough info, state it clearly.
-- Base your response **only** on the context.
-"""
 
-# ----- Utility Functions -----
-def clean_text(text):
-    return " ".join(text.split())
+MAX_PDF_BYTES = 20 * 1024 * 1024
+WEB_DIR = Path(__file__).parent / "web"
+app = FastAPI(title="SmartDocAI", version="2.0")
+app.mount("/assets", StaticFiles(directory=WEB_DIR), name="assets")
 
-def process_document(uploaded_file):
-    with tempfile.NamedTemporaryFile("wb", suffix=".pdf", delete=False) as temp_file:
-        temp_file.write(uploaded_file.read())
-        temp_file_path = temp_file.name
+
+@lru_cache(maxsize=1)
+def store() -> DocumentStore:
+    return DocumentStore()
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    model: str
+    document_ids: list[str] = Field(default_factory=list)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=6)
+
+
+@app.get("/")
+def home() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/status")
+def status() -> dict[str, object]:
+    try:
+        local_models = all_ollama_models()
+        models = sorted(
+            name for name in local_models
+            if name != ollama_api.EMBED_MODEL and not name.startswith(f"{ollama_api.EMBED_MODEL}:")
+        )
+        embedding_ready = any(
+            item == ollama_api.EMBED_MODEL or item.startswith(f"{ollama_api.EMBED_MODEL}:")
+            for item in local_models
+        )
+        ollama_online = True
+    except (httpx.HTTPError, ValueError, KeyError):
+        models, embedding_ready, ollama_online = [], False, False
+    return {
+        "ollama_online": ollama_online,
+        "embedding_ready": embedding_ready,
+        "models": models,
+        "documents": store().documents(),
+    }
+
+
+def all_ollama_models() -> list[str]:
+    response = httpx.get(f"{ollama_api.OLLAMA_HOST}/api/tags", timeout=10, trust_env=False)
+    response.raise_for_status()
+    return [item["name"] for item in response.json().get("models", [])]
+
+
+@app.post("/api/documents")
+async def upload_document(file: UploadFile = File(...)) -> dict[str, object]:
+    try:
+        data = await file.read(MAX_PDF_BYTES + 1)
+    finally:
+        await file.close()
+    if len(data) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds the 20 MiB limit")
+    try:
+        return store().ingest_pdf(data, Path(file.filename or "document.pdf").name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Local embedding model unavailable: {exc}") from exc
+
+
+@app.delete("/api/documents/{document_id}")
+def delete_document(document_id: str) -> dict[str, bool]:
+    if not store().delete_document(document_id):
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"deleted": True}
+
+
+@app.get("/api/documents/{document_id}/file")
+def original_pdf(document_id: str) -> FileResponse:
+    if not re.fullmatch(r"[0-9a-f]{20}", document_id):
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document_id not in {item["id"] for item in store().documents()}:
+        raise HTTPException(status_code=404, detail="Document not found")
+    path = store().upload_dir / f"{document_id}.pdf"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Original PDF not available")
+    return FileResponse(path, media_type="application/pdf", filename=path.name, content_disposition_type="inline")
+
+
+@app.post("/api/chat")
+def ask(request: ChatRequest) -> dict[str, object]:
+    started = perf_counter()
+    if not request.question.strip():
+        raise HTTPException(status_code=422, detail="Question cannot be empty")
+    try:
+        models = ollama_api.installed_models()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Local Ollama server unavailable: {exc}") from exc
+    if request.model not in models:
+        raise HTTPException(status_code=400, detail="Select a locally installed generation model")
 
     try:
-        loader = PyMuPDFLoader(temp_file_path)
-        docs = loader.load()
-    finally:
-        os.unlink(temp_file_path)
-
-    text_splitter = RecursiveCharacterTextSplitter(
-        chunk_size=400,
-        chunk_overlap=100,
-        separators=["\n\n", "\n", ".", "?", "!", " ", ""]
-    )
-    return text_splitter.split_documents(docs)
-
-def get_vector_collection():
-    embedding_fn = CustomOllamaEmbeddingFunction(
-        url="http://localhost:11434/api/embeddings",
-        model_name="nomic-embed-text:latest"
-    )
-    chroma_client = chromadb.PersistentClient(path="./demo-rag-chroma")
-    return chroma_client.get_or_create_collection(
-        name="rag_app",
-        embedding_function=embedding_fn,
-        metadata={"hnsw:space": "cosine"}
-    )
-
-def reset_and_fill_collection(all_splits, file_name):
-    collection = get_vector_collection()
-    existing_ids = collection.get(include=["metadatas"])['ids']
-    if existing_ids:
-        collection.delete(ids=existing_ids)
-
-    documents, metadatas, ids = [], [], []
-    for idx, split in enumerate(all_splits[:50]):
-        cleaned_content = clean_text(split.page_content)
-        documents.append(cleaned_content)
-        metadatas.append(split.metadata)
-        ids.append(f"{file_name}_{idx}")
-
-    collection.upsert(documents=documents, metadatas=metadatas, ids=ids)
-
-def query_collection(prompt, n_results=10):
-    collection = get_vector_collection()
-    return collection.query(query_texts=[prompt], n_results=n_results)
-
-def call_llm(context, prompt):
-    response = ollama.chat(
-        model="llama3.2:3b",
-        stream=True,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Context: {context}\n\nQuestion: {prompt}"}
-        ]
-    )
-    for chunk in response:
-        if not chunk["done"]:
-            yield chunk["message"]["content"]
+        overview = is_overview_question(request.question)
+        if overview:
+            evidence = store().overview(request.document_ids or None, limit=4)
         else:
-            break
+            evidence = store().search(request.question, request.document_ids or None, limit=4)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Local embedding model unavailable: {exc}") from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=503, detail=f"Retrieval model unavailable: {exc}") from exc
+    retrieved_at = perf_counter()
+    if not evidence:
+        return {
+            "answer": "I cannot find enough evidence in the selected documents.",
+            "sources": [],
+            "retrieval_ms": round((retrieved_at - started) * 1000, 1),
+            "total_ms": round((perf_counter() - started) * 1000, 1),
+        }
 
-def re_rank_cross_encoders(prompt, documents):
-    if not documents:
-        return "", []
-    encoder_model = CrossEncoder("./local_models/ms-marco-MiniLM-L-6-v2")
-    sentence_pairs = [(prompt, doc) for doc in documents]
-    scores = encoder_model.predict(sentence_pairs)
-    top_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:3]
-    relevant_text = "\n\n".join([documents[idx] for idx in top_indices])
-    return relevant_text, top_indices
-
-# ----- Streamlit UI Theme -----
-st.set_page_config(page_title="SmartDoc AI Q&A", layout="wide", page_icon="📖")
-
-st.markdown("""
-<style>
-    body, .main {
-        background-color: #1a1a1a !important;
-        color: #e5e7eb !important;
-        font-family: 'Segoe UI', sans-serif;
-    }
-
-    .stSidebar {
-        background-color: #333 !important;
-        color: #f1f1f1;
-        border-right: 1px solid #444;
-    }
-
-    .stSidebar .stButton > button,
-    .stButton > button {
-        background-color: #00c896 !important;
-        color: black !important;
-        font-weight: 600;
-        border-radius: 6px;
-        border: none;
-        padding: 0.5rem 1.2rem;
-        transition: background-color 0.2s ease-in-out;
-    }
-
-    .stButton > button:hover {
-        background-color: #00b088 !important;
-    }
-
-    .stTextArea textarea {
-        font-size: 16px;
-        background-color: #2a2a2a;
-        color: #e5e7eb;
-        border: 1px solid #444;
-        border-radius: 6px;
-    }
-
-    .stMarkdown h1, .stMarkdown h2, .stMarkdown h3 {
-        color: #f3f4f6;
-    }
-
-    .stFileUploader label {
-        color: #ddd;
-    }
-
-    .stExpanderHeader {
-        font-weight: 600;
-        color: #e5e7eb;
-    }
-
-    .stAlert {
-        display: none !important; /* Hide default green success/info boxes */
-    }
-
-    .custom-answer-box, .custom-generating-box {
-        background-color: #333;
-        color: #e5e7eb;
-        padding: 1rem 1.5rem;
-        border-radius: 6px;
-        margin-top: 1rem;
-        margin-bottom: 1rem;
-        border-left: 6px solid #00c896;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-        position: relative;
-        font-size: 16px;
-        line-height: 1.6;
-    }
-
-    .custom-generating-box {
-        display: block;
-        font-style: italic;
-        color: #999;
-    }
-
-    .stDownloadButton, .stDownloadButton button, .stDownloadButton label {
-        color: white !important;
-    }
-
-    .stExpander .streamlit-expanderHeader:hover {
-        color: #00c896 !important;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-# ----- UI Components -----
-st.title("SmartDoc AI Q&A Assistant")
-st.markdown("Upload a PDF and ask context-aware questions. The assistant provides accurate responses based only on the document content.")
-
-with st.sidebar:
-    st.header("Upload Your Document")
-    uploaded_file = st.file_uploader("Choose a PDF file:", type=["pdf"])
-    if uploaded_file and st.button("Process Document"):
-        try:
-            normalized_file_name = uploaded_file.name.replace("-", "_").replace(".", "_").replace(" ", "_")
-            all_splits = process_document(uploaded_file)
-            reset_and_fill_collection(all_splits, normalized_file_name)
-            st.success("Document processed and vector store updated.")
-        except Exception as e:
-            st.error(f"Failed to process document: {e}")
-
-add_vertical_space(2)
-
-st.subheader("Ask a Question")
-prompt = st.text_area("Enter your question here:", height=100)
-
-if st.button("Get Answer"):
-    if not prompt.strip():
-        st.warning("Please enter a question before submitting.")
+    history = [message.model_dump() for message in request.history]
+    try:
+        generated = ollama_api.chat(request.model, request.question, evidence, history, overview)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Local generation model unavailable: {exc}") from exc
+    references = {int(value) for value in re.findall(r"\[(\d+)\]", generated)}
+    insufficiency = "cannot find enough evidence" in generated.lower()
+    if insufficiency:
+        answer = "I cannot find enough evidence in the selected documents."
+    elif not references or max(references) > len(evidence) or min(references) < 1:
+        answer = "I found passages, but the model did not provide a verifiable cited answer. Review the sources below."
     else:
-        try:
-            results = query_collection(prompt)
-            documents = results.get("documents", [[]])[0]
-            if not documents:
-                st.error("No results found. Please upload a document and try again.")
-            else:
-                relevant_text, relevant_ids = re_rank_cross_encoders(prompt, documents)
-                answer_stream = call_llm(context=relevant_text, prompt=prompt)
-
-                # Custom styled box while generating
-                # Display a placeholder while generating
-                placeholder = st.empty()
-                placeholder.markdown('<div class="custom-generating-box">Generating answer from document context...</div>', unsafe_allow_html=True)
-
-                answer = ""
-                for chunk in answer_stream:
-                    answer += chunk
-
-                # Clear the placeholder after answer is ready
-                placeholder.empty()
-
-                # Show final answer
-                st.markdown(f'<div class="custom-answer-box">{answer}</div>', unsafe_allow_html=True)
-
-                with st.expander("View Retrieved Passages"):
-                    for idx, doc in enumerate(documents):
-                        st.markdown(f"**Doc {idx+1}:** {doc}")
-
-                with st.expander("Relevant Passages (Top 3)"):
-                    st.markdown(relevant_text)
-
-        except Exception as e:
-            st.error(f"Error while generating answer: {e}")
+        answer = generated
+    return {
+        "answer": answer,
+        "sources": evidence,
+        "retrieval_ms": round((retrieved_at - started) * 1000, 1),
+        "total_ms": round((perf_counter() - started) * 1000, 1),
+    }

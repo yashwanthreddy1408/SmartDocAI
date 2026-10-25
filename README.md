@@ -1,96 +1,72 @@
 # SmartDocAI
 
-SmartDocAI is a local PDF question-answering prototype using Ollama, Chroma and a cross-encoder reranker.
+SmartDocAI is a local PDF question-answering application. It extracts text with PyMuPDF, groups nearby passages by embedding similarity while retaining page numbers, indexes them in Chroma, searches with BM25 and dense embeddings, reranks a small candidate set with a local cross-encoder, and asks a locally installed Ollama model to answer with page citations. A small FastAPI and vanilla JavaScript interface replaces the earlier Streamlit prototype.
 
-The project demonstrates the full retrieval path on a personal machine: extract a PDF, embed chunks, retrieve candidates, rerank evidence and stream a locally generated answer. Its value is an inspectable local integration rather than a claimed production deployment.
+This is a single-user local demonstration. It is not approved for confidential documents or safety-critical decisions. No paid API is required.
 
-[Preview](#application-preview) · [Quick start](#quick-start) · [Architecture](#architecture-and-request-flow) · [Development](#development) · [Contributing](CONTRIBUTING.md)
+The interface serves a locally bundled Geist font under the SIL Open Font License ([license](web/fonts/OFL.txt)); it makes no font CDN request at runtime.
 
-## Application preview
+## Start locally
 
-![SmartDocAI document question answering](docs/screenshots/document-question-answering.png)
-
-Archived Q&A view from the project portfolio. The displayed model output is illustrative and does not establish retrieval accuracy or performance.
-
-[Screenshot notes](docs/screenshots/README.md)
-
-## Capabilities
-
-| Workflow | Result |
-|---|---|
-| Ingest a PDF | Extract and split text, then replace the active local collection. |
-| Select evidence | Retrieve candidate chunks and rerank the passages locally. |
-| Generate an answer | Stream an Ollama response from the selected document context. |
-
-## Quick start
-
-Install Docker/Compose and stage the Ollama models and local cross-encoder weights. Before using Compose, replace the embedding URL hard-coded as `localhost:11434` in `app.py` with the Ollama service hostname. `OLLAMA_HOST` does not rewrite that literal URL.
-
-From a fresh checkout:
+Prerequisites: Python 3.12, `uv` or `pip`, and Ollama. The model commands download free weights once; runtime can be offline **after** dependencies and weights have been staged.
 
 ```bash
-git clone https://github.com/ryash14/SmartDocAI.git
+ollama serve
+```
+
+In a second terminal:
+
+```bash
+ollama pull nomic-embed-text
+ollama pull llama3.2:3b
 cd SmartDocAI
-docker compose build
-docker compose up
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://localhost:8501 after staging Ollama models and `local_models/ms-marco-MiniLM-L-6-v2`. The application currently hard-codes `localhost:11434` for embedding calls, while Compose places Ollama in another container. Correct that endpoint to the service hostname before expecting Compose retrieval to work; setting `OLLAMA_HOST` alone does not replace a hard-coded URL. Runtime can be offline only after dependencies and all weights are staged. This is a deployment prototype, not a verified air-gap package.
+Open <http://127.0.0.1:8000>. Upload a text PDF, select one or more documents, select an installed generation model, and ask a question. Cited source labels open the locally stored PDF at the cited page. The model menu reads Ollama's locally installed model list. You can add another free local model with `ollama pull <model-name>` and refresh the page. Model choice affects generation; `nomic-embed-text` remains the embedding model for a consistent index. An index created with a different embedding model should be rebuilt.
 
-## Runtime checks
+For Docker Compose, stage model weights into its named Ollama volume before asking questions:
 
-Verify the components independently before asking a document question:
-
-1. Confirm that the Ollama instance contains `nomic-embed-text:latest` and `llama3.2:3b`.
-2. Confirm that the cross-encoder files are present under `local_models/ms-marco-MiniLM-L-6-v2`.
-3. Check that the embedding URL is reachable from the Streamlit process, including from inside its container.
-4. Upload a short PDF containing a known sentence and inspect whether retrieval returns that content.
-
-The collection is replaced when a new document is uploaded, and only the first 50 chunks are indexed. A long-document demonstration must account for that cap rather than assuming that every page was searched.
-
-## Architecture and request flow
-
-1. Upload a PDF. PyMuPDF extracts pages and the text splitter creates overlapping chunks.
-2. The application replaces the active Chroma collection with up to the first 50 chunks.
-3. A question retrieves up to 10 candidates; the cross-encoder selects three passages.
-4. The chosen evidence is sent to `llama3.2:3b` through Ollama and streamed to Streamlit.
-
-### Component model
-
-```mermaid
-flowchart TB
-    PDF["PDF upload"] --> Ingest["Extract and split: first 50 chunks"]
-    Ingest --> Embed["Ollama nomic embeddings"]
-    Embed --> DB[("Active Chroma collection")]
-    Question["Question"] --> Retrieve["Top 10 candidate chunks"]
-    DB --> Retrieve
-    Retrieve --> Rerank["Local cross-encoder: top 3"]
-    Rerank --> LLM["Ollama llama3.2:3b"]
-    LLM --> UI["Streamlit answer stream"]
+```bash
+docker compose up --build -d
+docker compose exec ollama ollama pull nomic-embed-text
+docker compose exec ollama ollama pull llama3.2:3b
 ```
 
-### Engineering decisions
+Then open <http://127.0.0.1:8000>. Compose uses an internal `ollama` hostname and binds both exposed ports to localhost. It does not automatically make the deployment air-gapped: build the images and stage all Python packages and model weights in the intended isolated environment before disconnecting it.
 
-The custom embedding function calls `nomic-embed-text:latest`; the reranker loads a local `ms-marco-MiniLM-L-6-v2` directory. Document upload replaces the existing collection, so this is a single active-document workflow rather than an isolated multiuser document store.
+## Why these components
 
-Embedding errors currently fall back to zero vectors. That keeps processing moving but can invalidate retrieval quality. Fixing error propagation is necessary before relying on results. Staged local models enable offline inference only after the complete dependency and model setup has been prepared.
+| Component | Choice and trade-off |
+|---|---|
+| PyMuPDF | Fast page extraction with source page numbers. Scanned pages need OCR, which this app does not include. |
+| Semantic chunking | Paragraph and sentence units are grouped by adjacent `nomic-embed-text` cosine similarity, with a 900-character size cap and page boundaries. The fixed similarity threshold is a heuristic; it requires an extra embedding pass during ingestion. |
+| `nomic-embed-text` | Free local dense embeddings capture related wording. Exact part numbers can still be missed, which is why BM25 is also used. |
+| Chroma | Simple persistent local vector index. BM25 is rebuilt from the stored chunk text at startup, so there is no second document store. |
+| BM25 + RRF | BM25 supports exact terms and dense retrieval supports paraphrases. Reciprocal Rank Fusion combines their ranks without pretending the two scores share a scale. |
+| Local cross-encoder | Reranks only twelve fused candidates. Its weights are loaded once per process, rather than for every question; reranking costs extra CPU time. |
+| Ollama generation | `llama3.2:3b` is the default when installed because it can run on modest local hardware. Other installed generation models are selectable. Smaller models can still make unsupported claims. |
 
-## Implementation
+The application indexes **all** extracted chunks rather than stopping at 50, in 32-chunk batches. It rolls back a document if embedding or indexing fails and never substitutes zero vectors. This removes the old cap; it does **not** establish a measured 10,000-chunk throughput claim. Source passages are displayed beside answers. If the model omits citations or cites a nonexistent passage number, the API rejects that answer and asks the user to inspect the retrieved sources. Citation markers alone do not prove every claim is supported.
 
-**Stack:** Python · Streamlit · LangChain · ChromaDB · Ollama · sentence-transformers · PyMuPDF · Docker Compose.
+## Verify
 
-- [app.py](app.py)
-- [docker-compose.yml](docker-compose.yml)
-- [Dockerfile](Dockerfile)
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/python evaluate.py --retrieval-only
+.venv/bin/python evaluate.py --model llama3.2:3b
+```
 
-## Development
+The fixed evaluation set has ten synthetic questions (eight answerable, including two paraphrases, and two unanswerable) over two generated three-page PDFs in [evaluation/cases.json](evaluation/cases.json). It reports Recall@5, Recall@10, MRR, citation support, exact-phrase answer correctness, abstention accuracy, p50/p95 query latency, and error rate. Retrieval and answer metrics use the eight answerable questions as their denominator; abstention uses the two unanswerable questions. These are **small synthetic checks**, not aerospace accuracy measurements. The exact-phrase answer check is deliberately strict and can mark a correct paraphrase wrong. Results should be reported with the model, dataset size, hardware, and whether generation was included. No benchmark score is claimed in this README.
 
-There is no complete automated verification command documented for this application. Start the affected component, use a small synthetic input and inspect its output before changing integrations. The contribution guide describes the evidence expected in a pull request.
+## Scope and security
 
-## Contributing and support
-
-Report reproducible bugs or propose changes through [GitHub Issues](https://github.com/ryash14/SmartDocAI/issues). Include the relevant environment and a small example rather than private datasets or credentials. See [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md) and the [code of conduct](CODE_OF_CONDUCT.md).
-
-## License
-
-No repository-wide license is currently provided. Third-party components, models and datasets retain their own terms.
+- The app is intended for a trusted user on one machine. It has no accounts, access controls, OCR, or multiuser isolation.
+- Uploaded PDFs and their index persist under `data/` for local source viewing. Remove a document in the UI to delete its indexed chunks and stored PDF.
+- Conversation history is held in the browser for the current tab. Follow-up questions retrieve passages from the current question, so references like “what about it?” may need a fuller question.
+- The application does not call a paid service. At runtime it contacts the Ollama host configured by `OLLAMA_HOST` and no external API; check that host and network policy before calling a deployment air-gapped.
+- Earlier repository revisions tracked Ollama identity files. The current working tree stops tracking them, but public Git history may still contain them. Replace the exposed identity and review history separately; `.gitignore` alone cannot erase old commits.
+- Never use confidential defense or aerospace material to test this public project. Use synthetic or public PDFs.

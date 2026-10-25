@@ -1,1 +1,8 @@
 venv/
+.venv/
+__pycache__/
+.pytest_cache/
+.taste-skill/
+data/
+.ollama/
+ollama_data/

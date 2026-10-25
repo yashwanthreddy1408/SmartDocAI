@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartDocAI — Local document intelligence</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Document library">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">S<span>.</span></span><span>SmartDocAI</span></div>
+      <div class="sidebar-section">
+        <div class="section-heading"><h2>Documents</h2><span id="document-count">0</span></div>
+        <p class="sidebar-note">Local files available to this conversation.</p>
+        <label class="upload-button" for="pdf-file">Add PDF <span aria-hidden="true">+</span></label>
+        <input id="pdf-file" type="file" accept="application/pdf,.pdf" hidden>
+        <div id="upload-status" class="inline-status" role="status"></div>
+        <div id="documents" class="document-list"></div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="system-indicator"><span id="online-dot" class="dot"></span><span id="system-status">Checking local models…</span></div>
+        <p>Private by design. Runs on your machine.</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <button class="menu-button" id="menu-button" type="button" aria-label="Open documents">Menu</button>
+        <div class="page-title"><span>Workspace</span><h1>Ask your documents</h1></div>
+        <div class="toolbar-actions">
+          <label for="model-select">Model</label>
+          <select id="model-select" aria-label="Generation model"><option value="">Loading…</option></select>
+          <button id="new-chat" class="quiet-button" type="button">New chat</button>
+        </div>
+      </header>
+
+      <section class="conversation" id="conversation" aria-live="polite" aria-label="Conversation">
+        <div class="empty-state" id="empty-state">
+          <div class="empty-rule" aria-hidden="true"></div>
+          <h2>Answers with a source<br>you can inspect.</h2>
+          <p>Upload a technical PDF, select the documents to search, and ask a question. Every supported answer points back to a page.</p>
+          <div class="examples">
+            <button type="button" data-question="What are the main inspection steps?">What are the main inspection steps?</button>
+            <button type="button" data-question="What evidence supports the maintenance interval?">What supports the maintenance interval?</button>
+          </div>
+        </div>
+        <div class="messages" id="messages"></div>
+      </section>
+
+      <div class="composer-wrap">
+        <form class="composer" id="chat-form">
+          <label class="sr-only" for="question">Ask a question about your documents</label>
+          <textarea id="question" rows="2" placeholder="Ask a question about the selected documents…" required></textarea>
+          <button id="send-button" type="submit">Ask <span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="composer-note" id="composer-note">Responses are generated locally. Check cited pages before relying on an answer.</p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
